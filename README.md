@@ -2,7 +2,7 @@
 
 [![Tests and Code Quality](https://github.com/aminh-cs/zero-trust-network-lab/actions/workflows/tests.yml/badge.svg)](https://github.com/aminh-cs/zero-trust-network-lab/actions/workflows/tests.yml)
 
-A Python-based simulation of a Zero Trust access-control policy engine. This project demonstrates explicit authorization, least privilege, device posture verification, default-deny behavior, configurable policies, structured audit events, policy decision tracing, and explainable access decisions.
+A Python simulation of a Zero Trust access-control policy engine. A request is allowed only if it passes every check and matches an explicit permission; each decision comes with a trace of the checks and an audit event.
 
 > **Project status:** Educational security lab. This is a policy simulation, not a production identity or network enforcement system.
 
@@ -11,8 +11,8 @@ A Python-based simulation of a Zero Trust access-control policy engine. This pro
 - **Authentication checks:** Deny requests from unauthenticated identities.
 - **Device posture checks:** Require managed and compliant devices.
 - **Explicit authorization:** Grant access only when a matching role, resource, and action permission exists.
-- **Default-deny behavior:** Reject unknown actions and requests without explicit permission.
-- **Restricted-resource authorization:** Require an authorized role for restricted resources.
+- **Default-deny behavior:** Reject unknown actions, unregistered resources, and requests without explicit permission.
+- **Restricted-resource authorization:** Require an authorized role for restricted resources. Sensitivity is registered per resource in the policy configuration, never asserted by the requester, so it cannot be downgraded at request time.
 - **Configurable policies:** Load permissions from JSON configuration files.
 - **Policy validation:** Reject malformed JSON, unsupported versions, missing or unknown fields, invalid actions, empty values, and duplicate entries.
 - **Policy decision tracing:** Record individual security checks and stop at the first failure.
@@ -38,7 +38,7 @@ flowchart TD
     F --> G[Device Management]
     G --> H[Device Compliance]
     H --> I[Action Validation]
-    I --> J[Sensitivity Validation]
+    I --> J[Resource Registry Lookup]
     J --> K[Restricted Resource Role Check]
     K --> L[Explicit Permission Lookup]
 
@@ -63,7 +63,7 @@ flowchart TD
 | `cli.py` | Parses command-line arguments and runs the simulation. |
 | `audit.py` | Creates structured audit events and serializes them to JSON. |
 | `audit_log.py` | Appends audit events to persistent JSON Lines logs. |
-| `config/policies.json` | Stores the default access policy configuration. |
+| `src/zero_trust_lab/policies.json` | Default policy configuration, bundled inside the package so an installed copy works from any directory. |
 | `tests/` | Contains unit, property-based, decision-matrix, security, reporting, and CLI tests. |
 
 ### Project structure
@@ -73,8 +73,6 @@ zero-trust-network-lab/
 ├── .github/
 │   └── workflows/
 │       └── tests.yml
-├── config/
-│   └── policies.json
 ├── logs/
 ├── src/
 │   └── zero_trust_lab/
@@ -84,6 +82,7 @@ zero-trust-network-lab/
 │       ├── audit_log.py
 │       ├── cli.py
 │       ├── models.py
+│       ├── policies.json
 │       ├── policy.py
 │       ├── policy_config.py
 │       └── reporting.py
@@ -109,7 +108,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-Install the project and development dependencies:
+Install the project and development dependencies (this also provides a `zero-trust-lab` console command, equivalent to `python -m zero_trust_lab`):
 
 ```powershell
 python -m pip install --upgrade pip
@@ -159,19 +158,24 @@ Each standard invocation prints a JSON decision containing `allowed`, `reason`, 
 
 ## Configurable Access Policies
 
-Access permissions are stored in `config/policies.json`. This separates policy data from the Python logic that evaluates requests.
+Access permissions and the resource registry are stored in a JSON policy configuration. The default configuration ships inside the package as `src/zero_trust_lab/policies.json`, so `pip install .` followed by the `zero-trust-lab` command works from any directory. This separates policy data from the Python logic that evaluates requests.
 
-The configuration contains three required fields:
+The configuration contains four required fields:
 
-- `version`: The policy configuration schema version. The current supported version is `1`.
+- `version`: The policy configuration schema version. The current supported version is `2`.
+- `resources`: The resource registry, mapping each resource ID to its sensitivity (`public`, `internal`, or `restricted`). Sensitivity is a property of the resource: a request cannot assert or downgrade it, and a resource that is not registered is denied by default.
 - `restricted_resource_roles`: The roles authorized to pass the restricted-resource role check.
-- `permissions`: Explicit combinations of roles, resources, and actions.
+- `permissions`: Explicit combinations of roles, resources, and actions. Every permission must reference a registered resource.
 
 ### Example configuration
 
 ```json
 {
-  "version": 1,
+  "version": 2,
+  "resources": {
+    "security-dashboard": "internal",
+    "incident-reports": "restricted"
+  },
   "restricted_resource_roles": [
     "admin"
   ],
@@ -190,17 +194,17 @@ The configuration contains three required fields:
 }
 ```
 
-This is an illustrative example of the configuration format. The repository's `config/policies.json` contains the complete default permission set.
+This is an illustrative example of the configuration format. The bundled `src/zero_trust_lab/policies.json` contains the complete default permission set.
 
 ### Use a custom policy file
 
 Supply `--policy-config` to evaluate requests against a different valid JSON configuration:
 
 ```powershell
-python -m zero_trust_lab --role analyst --resource security-dashboard --action read --policy-config config/policies.json
+python -m zero_trust_lab --role analyst --resource security-dashboard --action read --policy-config my-policies.json
 ```
 
-If `--policy-config` is omitted, the application loads the default configuration from the project's `config` directory.
+If `--policy-config` is omitted, the application loads the default configuration bundled with the package.
 
 A custom configuration can change which role/resource/action combinations are permitted without requiring changes to the policy evaluation code.
 
@@ -212,7 +216,8 @@ Before evaluating an access request, the application validates the policy config
 - Unsupported configuration versions.
 - Missing required fields or unexpected top-level fields.
 - Empty or invalid role, resource, or action values.
-- Unsupported actions.
+- Unsupported actions or sensitivity levels in the resource registry.
+- Permissions that reference a resource missing from the registry.
 - Duplicate roles or permissions.
 
 Invalid configuration produces a readable CLI error instead of silently falling back to a different policy.
@@ -225,13 +230,13 @@ The policy engine evaluates requests in the following order:
 2. **Device management:** Reject unmanaged devices.
 3. **Device compliance:** Reject noncompliant devices.
 4. **Action validation:** Accept only `read`, `write`, and `delete`.
-5. **Sensitivity validation:** Accept only `public`, `internal`, and `restricted`.
+5. **Resource registry lookup:** Resolve the resource's sensitivity (`public`, `internal`, or `restricted`) from the registry; deny resources that are not registered.
 6. **Restricted-resource role check:** Require a role listed in `restricted_resource_roles` for restricted resources.
 7. **Explicit permission lookup:** Require an exact role, resource, and action match in the configured permissions.
 
 A request is allowed only if it passes every check and has an explicit matching permission. Otherwise, access is denied.
 
-The resource sensitivity field affects authorization: `restricted` resources require an authorized role. The `public` and `internal` sensitivity levels do not bypass the other access-control checks.
+The registered sensitivity affects authorization: `restricted` resources require an authorized role, and this check runs before the permission lookup, so even an explicit permission does not grant an unauthorized role access to a restricted resource. The `public` and `internal` sensitivity levels do not bypass the other access-control checks. Because sensitivity comes from the registry rather than the request, there is no `--sensitivity` CLI flag to lower it.
 
 ### Policy Decision Tracing
 
@@ -251,7 +256,7 @@ python -m zero_trust_lab --unmanaged-device --trace
 
 The output includes a `checks` array. Each entry contains the check name and a Boolean `passed` result.
 
-Checks are recorded in evaluation order, and evaluation stops at the first failed check. This provides an explainable record of why access was granted or denied.
+Checks are recorded in evaluation order, and evaluation stops at the first failed check, so the trace shows exactly where a request was turned away.
 
 Tracing is optional. Without `--trace`, the standard CLI output omits the `checks` array.
 
@@ -262,7 +267,7 @@ Use `--report` to generate a human-readable explanation of an access decision.
 Example: an analyst attempting to access a restricted resource:
 
 ```powershell
-python -m zero_trust_lab --role analyst --resource incident-reports --sensitivity restricted --action read --report
+python -m zero_trust_lab --role analyst --resource incident-reports --action read --report
 ```
 
 Illustrative output:
@@ -287,7 +292,7 @@ The identity's role is not authorized to access this resource.
 An authorized administrator can access the same resource if the configured policy explicitly grants permission:
 
 ```powershell
-python -m zero_trust_lab --role admin --resource incident-reports --sensitivity restricted --action read --report
+python -m zero_trust_lab --role admin --resource incident-reports --action read --report
 ```
 
 The report distinguishes between successful and failed decisions and identifies the policy responsible for a denial.
@@ -300,7 +305,7 @@ The default policy set includes permissions such as:
 |---|---|---|---|
 | `analyst` | `security-dashboard` | `read` | Allow |
 | `analyst` | `security-dashboard` | `write` | Deny |
-| `analyst` | `incident-reports` | `read` | Allow |
+| `analyst` | `incident-reports` | `read` | Deny (restricted resource; analyst is not an authorized role, despite an explicit permission) |
 | `admin` | `security-dashboard` | `write` | Allow |
 | `admin` | `incident-reports` | `write` | Allow |
 | `guest` | `incident-reports` | `read` | Deny |
@@ -372,6 +377,15 @@ Policy ID: ZT-ALLOW
 
 Explanation:
 Access was allowed because all security checks passed and an explicit permission was found.
+
+Policy checks:
+- authentication: passed
+- device_management: passed
+- device_compliance: passed
+- action_validation: passed
+- resource_registry: passed
+- restricted_resource_role: passed
+- explicit_permission: passed
 ```
 
 ### 2. Denied access
@@ -426,7 +440,7 @@ Each event records information including:
 - Decision reason
 - Policy ID
 
-The audit log demonstrates how both successful and denied access decisions can be retained for later inspection.
+Both decisions are now in the log, one JSON object per line.
 
 ## Testing
 
@@ -440,7 +454,7 @@ The test suite covers:
 
 - Allowed and denied access requests.
 - Authentication and device posture checks.
-- Invalid actions and resource sensitivity values.
+- Invalid actions, unregistered resources, and sensitivity-downgrade attempts.
 - Explicit permission enforcement and default-deny behavior.
 - Custom policy configurations and configuration validation.
 - Security boundary and policy decision-matrix scenarios.
@@ -450,7 +464,7 @@ The test suite covers:
 - CLI execution and audit output.
 - Audit event creation and persistent JSON Lines logging.
 
-The latest verified local test run contains **63 passing tests**.
+The latest verified local test run contains **73 passing tests**.
 
 ### Code quality checks
 
@@ -476,7 +490,7 @@ The workflow verifies:
 - mypy static type checking.
 - pytest test execution.
 
-This helps ensure that changes are checked consistently before they are considered complete.
+A push that breaks formatting, types, or a test fails the workflow.
 
 ## Threat Model and Limitations
 

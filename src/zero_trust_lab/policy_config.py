@@ -1,8 +1,10 @@
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ALLOWED_ACTIONS = {"read", "write", "delete"}
+VALID_SENSITIVITY_LEVELS = {"public", "internal", "restricted"}
 
 
 class PolicyConfigError(ValueError):
@@ -12,29 +14,41 @@ class PolicyConfigError(ValueError):
 @dataclass(frozen=True)
 class PolicyConfig:
     version: int
+    # Resource registry: resource ID -> sensitivity. Sensitivity is a
+    # property of the resource as registered here, never asserted by
+    # the requester, so it cannot be downgraded at request time.
+    resources: dict[str, str]
     restricted_resource_roles: frozenset[str]
     permissions: frozenset[tuple[str, str, str]]
 
 
 def load_policy_config(path: str | Path) -> PolicyConfig:
-    """Load and validate a JSON policy configuration."""
+    """Load and validate a JSON policy configuration from a file."""
     config_path = Path(path)
 
     try:
-        with config_path.open("r", encoding="utf-8") as file:
-            data = json.load(file)
+        text = config_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise PolicyConfigError(
             f"Cannot read policy config '{config_path}': {exc}"
         ) from exc
+
+    return parse_policy_config(text, source=str(config_path))
+
+
+def parse_policy_config(text: str, source: str = "<config>") -> PolicyConfig:
+    """Parse and validate policy configuration JSON text."""
+    try:
+        data = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise PolicyConfigError(f"Invalid JSON in '{config_path}': {exc.msg}") from exc
+        raise PolicyConfigError(f"Invalid JSON in '{source}': {exc.msg}") from exc
 
     if not isinstance(data, dict):
         raise PolicyConfigError("Config must be a JSON object.")
 
     required_fields = {
         "version",
+        "resources",
         "restricted_resource_roles",
         "permissions",
     }
@@ -49,25 +63,65 @@ def load_policy_config(path: str | Path) -> PolicyConfig:
         raise PolicyConfigError("Invalid config fields; " + "; ".join(details))
 
     version = data["version"]
-    if type(version) is not int or version != 1:
-        raise PolicyConfigError("Config version must be the integer 1.")
+    if type(version) is not int or version != 2:
+        raise PolicyConfigError("Config version must be the integer 2.")
 
-    roles = data["restricted_resource_roles"]
+    resources = _parse_resources(data["resources"])
+    roles = _parse_restricted_roles(data["restricted_resource_roles"])
+    permissions = _parse_permissions(data["permissions"], resources)
+
+    return PolicyConfig(
+        version=version,
+        resources=resources,
+        restricted_resource_roles=frozenset(roles),
+        permissions=frozenset(permissions),
+    )
+
+
+def _parse_resources(raw_resources: Any) -> dict[str, str]:
+    if not isinstance(raw_resources, dict) or not raw_resources:
+        raise PolicyConfigError(
+            "'resources' must be a non-empty object mapping resource IDs "
+            "to sensitivity levels."
+        )
+
+    resources: dict[str, str] = {}
+    for resource_id, sensitivity in raw_resources.items():
+        if not isinstance(resource_id, str) or not resource_id.strip():
+            raise PolicyConfigError("'resources' contains an empty resource ID.")
+        if sensitivity not in VALID_SENSITIVITY_LEVELS:
+            raise PolicyConfigError(
+                f"Resource '{resource_id}' has unsupported sensitivity "
+                f"'{sensitivity}'; expected one of "
+                f"{sorted(VALID_SENSITIVITY_LEVELS)}."
+            )
+        resources[resource_id] = sensitivity
+
+    return resources
+
+
+def _parse_restricted_roles(raw_roles: Any) -> list[str]:
     if (
-        not isinstance(roles, list)
-        or not roles
-        or any(not isinstance(role, str) or not role.strip() for role in roles)
+        not isinstance(raw_roles, list)
+        or not raw_roles
+        or any(not isinstance(role, str) or not role.strip() for role in raw_roles)
     ):
         raise PolicyConfigError(
             "'restricted_resource_roles' must be a non-empty list of non-empty strings."
         )
 
-    if len(roles) != len(set(roles)):
+    if len(raw_roles) != len(set(raw_roles)):
         raise PolicyConfigError(
             "'restricted_resource_roles' must not contain duplicates."
         )
 
-    raw_permissions = data["permissions"]
+    return raw_roles
+
+
+def _parse_permissions(
+    raw_permissions: Any,
+    resources: dict[str, str],
+) -> list[tuple[str, str, str]]:
     if not isinstance(raw_permissions, list) or not raw_permissions:
         raise PolicyConfigError("'permissions' must be a non-empty list.")
 
@@ -101,13 +155,15 @@ def load_policy_config(path: str | Path) -> PolicyConfig:
                 f"Permission at index {index} uses unsupported action '{action}'."
             )
 
+        if resource not in resources:
+            raise PolicyConfigError(
+                f"Permission at index {index} references unregistered "
+                f"resource '{resource}'; register it under 'resources' first."
+            )
+
         permissions.append((role, resource, action))
 
     if len(permissions) != len(set(permissions)):
         raise PolicyConfigError("Permissions must not contain duplicates.")
 
-    return PolicyConfig(
-        version=version,
-        restricted_resource_roles=frozenset(roles),
-        permissions=frozenset(permissions),
-    )
+    return permissions

@@ -17,8 +17,10 @@ class Device:
 
 @dataclass(frozen=True)
 class Resource:
+    # Sensitivity is deliberately not part of the request: it comes from
+    # the policy configuration's resource registry, so a requester cannot
+    # downgrade a restricted resource by asserting a lower sensitivity.
     resource_id: str
-    sensitivity: str
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,9 @@ class AccessDecision:
     reason: str
     policy_id: str
     checks: tuple[PolicyCheck, ...] = ()
+    # Sensitivity resolved from the resource registry; None when the
+    # resource is not registered (or evaluation stopped before lookup).
+    sensitivity: str | None = None
 
 
 @dataclass(frozen=True)

@@ -15,7 +15,7 @@ def make_event(*, managed=True):
     request = AccessRequest(
         identity=Identity("user-001", "analyst"),
         device=Device("device-001", managed=managed, compliant=True),
-        resource=Resource("security-dashboard", "internal"),
+        resource=Resource("security-dashboard"),
         action="read",
     )
     return create_audit_event(request, evaluate_access(request))

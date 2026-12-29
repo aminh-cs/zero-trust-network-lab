@@ -38,7 +38,8 @@ def test_access_decision_matrix(
     permission = ("analyst", "internal-report", "read")
 
     config = PolicyConfig(
-        version=1,
+        version=2,
+        resources={"internal-report": "internal"},
         restricted_resource_roles=frozenset({"admin"}),
         permissions=(frozenset({permission}) if has_permission else frozenset()),
     )
@@ -56,7 +57,6 @@ def test_access_decision_matrix(
         ),
         resource=Resource(
             resource_id="internal-report",
-            sensitivity="internal",
         ),
         action="read",
     )

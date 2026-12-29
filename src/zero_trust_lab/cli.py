@@ -10,7 +10,16 @@ from .policy_config import PolicyConfigError, load_policy_config
 from .reporting import explain_decision
 
 
-def format_report(report: object) -> str:
+def format_trace(decision: object) -> str:
+    """Format the policy check trace as human-readable text."""
+    lines = ["Policy checks:"]
+    for check in decision.checks:  # type: ignore[attr-defined]
+        result = "passed" if check.passed else "FAILED"
+        lines.append(f"- {check.check}: {result}")
+    return "\n".join(lines)
+
+
+def format_report(report: object, include_trace: bool = False) -> str:
     """Format an access report as human-readable text."""
     explanation = report.explanation  # type: ignore[attr-defined]
     decision = report.decision  # type: ignore[attr-defined]
@@ -40,6 +49,9 @@ def format_report(report: object) -> str:
             ]
         )
 
+    if include_trace:
+        lines.extend(["", format_trace(decision)])
+
     return "\n".join(lines)
 
 
@@ -67,12 +79,9 @@ def main() -> None:
         action="store_true",
         help="Simulate a noncompliant device.",
     )
-    parser.add_argument(
-        "--sensitivity",
-        choices=["public", "internal", "restricted", "top-secret"],
-        default="internal",
-        help="Resource sensitivity level.",
-    )
+    # There is intentionally no --sensitivity flag: sensitivity is a
+    # property of the resource in the policy config's registry, so the
+    # requester cannot downgrade a restricted resource.
     parser.add_argument(
         "--audit",
         action="store_true",
@@ -121,10 +130,7 @@ def main() -> None:
             managed=not args.unmanaged_device,
             compliant=not args.noncompliant_device,
         ),
-        resource=Resource(
-            resource_id=args.resource,
-            sensitivity=args.sensitivity,
-        ),
+        resource=Resource(resource_id=args.resource),
         action=args.action,
     )
 
@@ -134,16 +140,22 @@ def main() -> None:
     if args.audit_log:
         append_audit_event(event, args.audit_log)
 
+    # Output options compose: --audit, --report, and --trace can be
+    # combined and none of them silently drops another.
+    sections: list[str] = []
     if args.audit:
-        print(audit_event_to_json(event))
-    elif args.report:
+        sections.append(audit_event_to_json(event))
+    if args.report:
         report = explain_decision(decision)
-        print(format_report(report))
-    else:
+        sections.append(format_report(report, include_trace=args.trace))
+    elif args.trace and args.audit:
+        sections.append(format_trace(decision))
+    if not sections:
         output = asdict(decision)
         if not args.trace:
             output.pop("checks", None)
-        print(json.dumps(output, indent=2))
+        sections.append(json.dumps(output, indent=2))
+    print("\n\n".join(sections))
 
 
 if __name__ == "__main__":

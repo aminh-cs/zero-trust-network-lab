@@ -8,7 +8,8 @@ from zero_trust_lab.policy_config import (
 )
 
 VALID_CONFIG = {
-    "version": 1,
+    "version": 2,
+    "resources": {"security-dashboard": "internal"},
     "restricted_resource_roles": ["admin"],
     "permissions": [
         {
@@ -36,7 +37,8 @@ def test_load_valid_config(tmp_path):
 
     config = load_policy_config(path)
 
-    assert config.version == 1
+    assert config.version == 2
+    assert config.resources == {"security-dashboard": "internal"}
     assert config.restricted_resource_roles == frozenset({"admin"})
     assert ("analyst", "security-dashboard", "read") in config.permissions
     assert len(config.permissions) == 2
@@ -58,7 +60,7 @@ def test_reject_missing_file(tmp_path):
 
 
 def test_reject_unsupported_version(tmp_path):
-    data = {**VALID_CONFIG, "version": 2}
+    data = {**VALID_CONFIG, "version": 1}
     path = write_config(tmp_path, data)
 
     with pytest.raises(PolicyConfigError, match="version"):
@@ -67,7 +69,7 @@ def test_reject_unsupported_version(tmp_path):
 
 def test_reject_missing_required_field(tmp_path):
     data = {
-        "version": 1,
+        "version": 2,
         "permissions": VALID_CONFIG["permissions"],
     }
     path = write_config(tmp_path, data)
@@ -132,4 +134,37 @@ def test_reject_empty_permission_values(tmp_path):
     path = write_config(tmp_path, data)
 
     with pytest.raises(PolicyConfigError, match="empty or invalid"):
+        load_policy_config(path)
+
+
+def test_reject_unknown_sensitivity_in_registry(tmp_path):
+    data = {**VALID_CONFIG, "resources": {"security-dashboard": "top-secret"}}
+    path = write_config(tmp_path, data)
+
+    with pytest.raises(PolicyConfigError, match="unsupported sensitivity"):
+        load_policy_config(path)
+
+
+def test_reject_empty_resource_registry(tmp_path):
+    data = {**VALID_CONFIG, "resources": {}}
+    path = write_config(tmp_path, data)
+
+    with pytest.raises(PolicyConfigError, match="resources"):
+        load_policy_config(path)
+
+
+def test_reject_permission_for_unregistered_resource(tmp_path):
+    data = {
+        **VALID_CONFIG,
+        "permissions": [
+            {
+                "role": "analyst",
+                "resource": "not-registered",
+                "action": "read",
+            }
+        ],
+    }
+    path = write_config(tmp_path, data)
+
+    with pytest.raises(PolicyConfigError, match="unregistered resource"):
         load_policy_config(path)

@@ -29,7 +29,7 @@ def create_audit_event(
         subject_id=request.identity.subject_id,
         device_id=request.device.device_id,
         resource_id=request.resource.resource_id,
-        sensitivity=request.resource.sensitivity,
+        sensitivity=decision.sensitivity or "unknown",
         action=request.action,
         role=request.identity.role,
         allowed=decision.allowed,

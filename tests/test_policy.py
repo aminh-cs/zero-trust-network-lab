@@ -30,7 +30,6 @@ def make_request(
         ),
         resource=Resource(
             resource_id=resource_id,
-            sensitivity="internal",
         ),
         action=action,
     )
@@ -88,12 +87,14 @@ def test_analyst_cannot_write_to_security_dashboard():
 
 
 def test_guest_cannot_access_incident_reports():
+    # incident-reports is registered as restricted, so a guest fails the
+    # restricted-role check before the permission lookup.
     decision = evaluate_access(
         make_request(role="guest", resource_id="incident-reports")
     )
 
     assert decision.allowed is False
-    assert decision.policy_id == "ZT-005"
+    assert decision.policy_id == "ZT-007"
 
 
 def test_admin_can_write_incident_reports():
@@ -106,31 +107,24 @@ def test_admin_can_write_incident_reports():
 
 
 def test_analyst_is_denied_restricted_resource():
-    request = make_request(
-        role="analyst",
-        resource_id="incident-reports",
+    # The analyst even has an explicit read permission for
+    # incident-reports, but the registry marks it restricted and the
+    # analyst is not an authorized role, so access is denied. There is
+    # no way for the request to assert a lower sensitivity.
+    decision = evaluate_access(
+        make_request(role="analyst", resource_id="incident-reports")
     )
-    request = AccessRequest(
-        identity=request.identity,
-        device=request.device,
-        resource=Resource(
-            resource_id="incident-reports",
-            sensitivity="restricted",
-        ),
-        action=request.action,
-    )
-
-    decision = evaluate_access(request)
 
     assert decision.allowed is False
     assert decision.policy_id == "ZT-007"
+    assert decision.sensitivity == "restricted"
 
 
 def test_admin_can_read_restricted_incident_reports():
     request = AccessRequest(
         identity=Identity("admin-001", "admin"),
         device=Device("device-001", managed=True, compliant=True),
-        resource=Resource("incident-reports", sensitivity="restricted"),
+        resource=Resource("incident-reports"),
         action="read",
     )
 
@@ -140,11 +134,13 @@ def test_admin_can_read_restricted_incident_reports():
     assert decision.policy_id == "ZT-ALLOW"
 
 
-def test_unknown_sensitivity_is_denied():
+def test_unknown_resource_is_denied():
+    # A resource that is not in the registry is denied by default,
+    # even for an admin.
     request = AccessRequest(
         identity=Identity("admin-001", "admin"),
         device=Device("device-001", managed=True, compliant=True),
-        resource=Resource("incident-reports", sensitivity="top-secret"),
+        resource=Resource("unregistered-resource"),
         action="read",
     )
 
@@ -152,6 +148,9 @@ def test_unknown_sensitivity_is_denied():
 
     assert decision.allowed is False
     assert decision.policy_id == "ZT-006"
+    assert decision.sensitivity is None
+    assert decision.checks[-1].check == "resource_registry"
+    assert decision.checks[-1].passed is False
 
 
 def test_custom_policy_can_deny_default_permission():
@@ -171,13 +170,13 @@ def test_custom_policy_can_deny_default_permission():
         ),
         resource=Resource(
             resource_id="security-dashboard",
-            sensitivity="internal",
         ),
         action="read",
     )
 
     restrictive_config = PolicyConfig(
-        version=1,
+        version=2,
+        resources={"security-dashboard": "internal"},
         restricted_resource_roles=frozenset({"admin"}),
         permissions=frozenset(),
     )
@@ -205,13 +204,13 @@ def test_custom_policy_can_allow_additional_permission():
         ),
         resource=Resource(
             resource_id="incident-reports",
-            sensitivity="internal",
         ),
         action="write",
     )
 
     expanded_config = PolicyConfig(
-        version=1,
+        version=2,
+        resources={"incident-reports": "internal"},
         restricted_resource_roles=frozenset({"admin"}),
         permissions=frozenset(
             {
@@ -243,7 +242,6 @@ def test_allowed_decision_records_all_checks_in_order():
         ),
         resource=Resource(
             resource_id="security-dashboard",
-            sensitivity="internal",
         ),
         action="read",
     )
@@ -256,7 +254,7 @@ def test_allowed_decision_records_all_checks_in_order():
         "device_management",
         "device_compliance",
         "action_validation",
-        "sensitivity_validation",
+        "resource_registry",
         "restricted_resource_role",
         "explicit_permission",
     ]
@@ -280,7 +278,6 @@ def test_denied_decision_trace_stops_at_first_failure():
         ),
         resource=Resource(
             resource_id="security-dashboard",
-            sensitivity="internal",
         ),
         action="read",
     )

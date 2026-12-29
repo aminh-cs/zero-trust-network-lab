@@ -18,7 +18,7 @@ def make_request(*, role="analyst", action="read", managed=True):
     return AccessRequest(
         identity=Identity("user-001", role),
         device=Device("device-001", managed=managed, compliant=True),
-        resource=Resource("security-dashboard", "internal"),
+        resource=Resource("security-dashboard"),
         action=action,
     )
 

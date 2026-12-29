@@ -11,6 +11,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+zero-trust-lab = "zero_trust_lab.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
@@ -19,3 +22,6 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+zero_trust_lab = ["policies.json"]

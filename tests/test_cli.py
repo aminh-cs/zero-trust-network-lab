@@ -53,8 +53,6 @@ def test_cli_audit_records_restricted_resource_denial():
     result = run_cli(
         "--resource",
         "incident-reports",
-        "--sensitivity",
-        "restricted",
         "--audit",
     )
 
@@ -62,6 +60,7 @@ def test_cli_audit_records_restricted_resource_denial():
     event = json.loads(result.stdout)
     assert event["allowed"] is False
     assert event["policy_id"] == "ZT-007"
+    assert event["sensitivity"] == "restricted"
 
 
 def test_cli_writes_audit_log(tmp_path):
@@ -149,8 +148,6 @@ def test_cli_report_explains_denied_request():
         "analyst",
         "--resource",
         "incident-reports",
-        "--sensitivity",
-        "restricted",
         "--action",
         "read",
         "--report",
@@ -170,8 +167,6 @@ def test_cli_report_explains_allowed_request():
         "admin",
         "--resource",
         "incident-reports",
-        "--sensitivity",
-        "restricted",
         "--action",
         "read",
         "--report",
@@ -194,3 +189,59 @@ def test_cli_without_report_preserves_json_output():
     assert output["allowed"] is True
     assert output["policy_id"] == "ZT-ALLOW"
     assert "reason" in output
+
+
+def test_cli_analyst_cannot_downgrade_restricted_resource():
+    # Regression test: previously the requester asserted sensitivity
+    # and the CLI defaulted to "internal", so this request was allowed.
+    # Sensitivity now comes from the registry, where incident-reports
+    # is restricted, and there is no flag to lower it.
+    result = run_cli("--role", "analyst", "--resource", "incident-reports")
+
+    assert result.returncode == 0
+    decision = json.loads(result.stdout)
+    assert decision["allowed"] is False
+    assert decision["policy_id"] == "ZT-007"
+    assert decision["sensitivity"] == "restricted"
+
+
+def test_cli_sensitivity_flag_no_longer_exists():
+    result = run_cli(
+        "--resource",
+        "incident-reports",
+        "--sensitivity",
+        "internal",
+    )
+
+    assert result.returncode != 0
+    assert "unrecognized arguments" in result.stderr
+
+
+def test_cli_unknown_resource_is_denied():
+    result = run_cli("--role", "admin", "--resource", "not-registered")
+
+    assert result.returncode == 0
+    decision = json.loads(result.stdout)
+    assert decision["allowed"] is False
+    assert decision["policy_id"] == "ZT-006"
+
+
+def test_cli_report_and_trace_both_appear():
+    result = run_cli("--report", "--trace")
+
+    assert result.returncode == 0
+    assert "ACCESS DECISION REPORT" in result.stdout
+    assert "Decision: ALLOWED" in result.stdout
+    assert "Policy checks:" in result.stdout
+    assert "- authentication: passed" in result.stdout
+    assert "- resource_registry: passed" in result.stdout
+    assert "- explicit_permission: passed" in result.stdout
+
+
+def test_cli_report_and_trace_show_failed_check():
+    result = run_cli("--unmanaged-device", "--report", "--trace")
+
+    assert result.returncode == 0
+    assert "Decision: DENIED" in result.stdout
+    assert "- authentication: passed" in result.stdout
+    assert "- device_management: FAILED" in result.stdout

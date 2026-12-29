@@ -42,22 +42,24 @@ def test_request_without_matching_permission_is_denied(
         ),
         resource=Resource(
             resource_id=resource_id,
-            sensitivity="internal",
         ),
         action=action,
     )
 
     config = PolicyConfig(
-        version=1,
+        version=2,
+        resources={},
         restricted_resource_roles=frozenset({"admin"}),
         permissions=frozenset(),
     )
 
     decision = evaluate_access(request, config)
 
+    # With an empty registry every resource is unknown, so the
+    # default-deny registry check rejects the request.
     assert decision.allowed is False
-    assert decision.policy_id == "ZT-005"
-    assert decision.checks[-1].check == "explicit_permission"
+    assert decision.policy_id == "ZT-006"
+    assert decision.checks[-1].check == "resource_registry"
     assert decision.checks[-1].passed is False
 
 
@@ -84,13 +86,13 @@ def test_unauthenticated_requests_are_always_denied(
         ),
         resource=Resource(
             resource_id=resource_id,
-            sensitivity="internal",
         ),
         action=action,
     )
 
     config = PolicyConfig(
-        version=1,
+        version=2,
+        resources={resource_id: "internal"},
         restricted_resource_roles=frozenset({"admin", role}),
         permissions=frozenset({(role, resource_id, action)}),
     )
@@ -126,13 +128,13 @@ def test_unmanaged_devices_are_always_denied(
         ),
         resource=Resource(
             resource_id=resource_id,
-            sensitivity="internal",
         ),
         action=action,
     )
 
     config = PolicyConfig(
-        version=1,
+        version=2,
+        resources={resource_id: "internal"},
         restricted_resource_roles=frozenset({"admin", role}),
         permissions=frozenset({(role, resource_id, action)}),
     )
@@ -168,13 +170,13 @@ def test_noncompliant_devices_are_always_denied(
         ),
         resource=Resource(
             resource_id=resource_id,
-            sensitivity="internal",
         ),
         action=action,
     )
 
     config = PolicyConfig(
-        version=1,
+        version=2,
+        resources={resource_id: "internal"},
         restricted_resource_roles=frozenset({"admin", role}),
         permissions=frozenset({(role, resource_id, action)}),
     )

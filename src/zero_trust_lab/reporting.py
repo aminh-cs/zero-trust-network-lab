@@ -9,7 +9,9 @@ CHECK_REASONS = {
     "device_management": "The device is not managed.",
     "device_compliance": "The device does not meet compliance requirements.",
     "action_validation": "The requested action is not supported.",
-    "sensitivity_validation": "The resource sensitivity level is invalid.",
+    "resource_registry": (
+        "The resource is not registered in the policy configuration."
+    ),
     "restricted_resource_role": (
         "The identity's role is not authorized to access this resource."
     ),
